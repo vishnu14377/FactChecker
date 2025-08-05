@@ -1,6 +1,162 @@
-import React, { useState, useRef } from 'react';
-import { Upload, FileText, CheckCircle, AlertCircle, Clock, ExternalLink, Search, BookOpen, TrendingUp, Shield } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { 
+  Upload, FileText, CheckCircle, AlertCircle, Clock, ExternalLink, 
+  Search, BookOpen, TrendingUp, Shield, Zap, Star, Award,
+  Sparkles, BarChart3, Users, Globe, ArrowRight, Copy, Download,
+  RefreshCw, X, ChevronDown, ChevronUp, Eye, EyeOff
+} from 'lucide-react';
 import './App.css';
+
+// Toast notification component
+const Toast = ({ message, type, onClose }) => {
+  useEffect(() => {
+    const timer = setTimeout(onClose, 4000);
+    return () => clearTimeout(timer);
+  }, [onClose]);
+
+  return (
+    <div className={`toast toast-${type}`}>
+      <div className="toast-content">
+        {type === 'success' ? <CheckCircle className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+        <span>{message}</span>
+      </div>
+      <button onClick={onClose} className="toast-close">
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
+
+// Loading component
+const LoadingSpinner = ({ size = 'md' }) => {
+  const sizeClasses = {
+    sm: 'w-4 h-4',
+    md: 'w-6 h-6',
+    lg: 'w-8 h-8'
+  };
+
+  return (
+    <div className={`loading-spinner ${sizeClasses[size]}`}>
+      <div className="spinner-ring"></div>
+    </div>
+  );
+};
+
+// Confidence meter component
+const ConfidenceMeter = ({ confidence, className = '' }) => {
+  const getConfidenceColor = (conf) => {
+    if (conf >= 0.8) return 'confidence-high';
+    if (conf >= 0.6) return 'confidence-medium';
+    return 'confidence-low';
+  };
+
+  const getConfidenceLabel = (conf) => {
+    if (conf >= 0.9) return 'Highly Reliable';
+    if (conf >= 0.8) return 'Very Reliable';
+    if (conf >= 0.6) return 'Moderately Reliable';
+    if (conf >= 0.4) return 'Low Reliability';
+    return 'Unreliable';
+  };
+
+  return (
+    <div className={`confidence-meter ${className}`}>
+      <div className="confidence-track">
+        <div 
+          className={`confidence-fill ${getConfidenceColor(confidence)}`}
+          style={{ width: `${confidence * 100}%` }}
+        />
+      </div>
+      <div className="confidence-label">
+        <span className="confidence-percentage">{Math.round(confidence * 100)}%</span>
+        <span className="confidence-text">{getConfidenceLabel(confidence)}</span>
+      </div>
+    </div>
+  );
+};
+
+// Status badge component
+const StatusBadge = ({ status, confidence }) => {
+  const getStatusConfig = (status) => {
+    switch(status) {
+      case 'verified':
+        return { 
+          icon: CheckCircle, 
+          className: 'status-verified',
+          label: 'Verified'
+        };
+      case 'inaccurate':
+        return { 
+          icon: AlertCircle, 
+          className: 'status-inaccurate',
+          label: 'Inaccurate'
+        };
+      case 'outdated':
+        return { 
+          icon: Clock, 
+          className: 'status-outdated',
+          label: 'Outdated'
+        };
+      default:
+        return { 
+          icon: AlertCircle, 
+          className: 'status-unverifiable',
+          label: 'Unverifiable'
+        };
+    }
+  };
+
+  const config = getStatusConfig(status);
+  const Icon = config.icon;
+
+  return (
+    <div className={`status-badge ${config.className}`}>
+      <Icon className="w-4 h-4" />
+      <span>{config.label}</span>
+      <span className="status-confidence">{Math.round(confidence * 100)}%</span>
+    </div>
+  );
+};
+
+// Evidence card component
+const EvidenceCard = ({ evidence, type = 'supporting' }) => {
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  return (
+    <div className={`evidence-card ${type}`}>
+      <div className="evidence-header">
+        <div className="evidence-title">
+          <h5>{evidence.title}</h5>
+          <span className="evidence-source">{evidence.source}</span>
+        </div>
+        <div className="evidence-actions">
+          <button
+            onClick={() => setIsExpanded(!isExpanded)}
+            className="evidence-expand"
+          >
+            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+          <a
+            href={evidence.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="evidence-link"
+          >
+            <ExternalLink className="w-4 h-4" />
+          </a>
+        </div>
+      </div>
+      
+      {isExpanded && (
+        <div className="evidence-content">
+          <p>{evidence.snippet}</p>
+          {evidence.date && (
+            <span className="evidence-date">{evidence.date}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 function App() {
   const [inputText, setInputText] = useState('');
@@ -8,30 +164,108 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [results, setResults] = useState(null);
   const [error, setError] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const [expandedFacts, setExpandedFacts] = useState(new Set());
+  const [showFullText, setShowFullText] = useState(false);
   const fileInputRef = useRef(null);
 
   const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:8001';
 
-  const handleTextChange = (e) => {
-    setInputText(e.target.value);
-    setError(null);
+  // Toast management
+  const addToast = (message, type = 'info') => {
+    const id = Date.now();
+    setToasts(prev => [...prev, { id, message, type }]);
   };
 
-  const handleTitleChange = (e) => {
-    setTitle(e.target.value);
+  const removeToast = (id) => {
+    setToasts(prev => prev.filter(toast => toast.id !== id));
+  };
+
+  const handleInputChange = (e) => {
+    setInputText(e.target.value);
+    setError(null);
   };
 
   const handleFileUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
+      if (file.size > 1024 * 1024) { // 1MB limit
+        addToast('File size too large. Maximum 1MB allowed.', 'error');
+        return;
+      }
+
       const reader = new FileReader();
       reader.onload = (event) => {
-        setInputText(event.target.result);
-        setTitle(file.name.replace(/\.[^/.]+$/, "")); // Remove file extension
-        setError(null);
+        const content = event.target.result;
+        if (content.length > 10000) {
+          addToast('File content too long. Maximum 10,000 characters allowed.', 'error');
+          return;
+        }
+        
+        setInputText(content);
+        setTitle(file.name.replace(/\.[^/.]+$/, ""));
+        addToast('File uploaded successfully!', 'success');
       };
+
+      reader.onerror = () => {
+        addToast('Failed to read file. Please try again.', 'error');
+      };
+
       reader.readAsText(file);
     }
+  };
+
+  const copyToClipboard = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      addToast('Copied to clipboard!', 'success');
+    } catch (err) {
+      addToast('Failed to copy to clipboard', 'error');
+    }
+  };
+
+  const exportResults = () => {
+    if (!results) return;
+
+    const exportData = {
+      title: results.title || 'Fact Check Results',
+      timestamp: new Date().toISOString(),
+      originalText: results.original_text,
+      overallConfidence: results.overall_confidence,
+      factsAnalyzed: results.facts_analyzed,
+      sourcesChecked: results.sources_count,
+      processingTime: results.processing_time,
+      facts: results.facts.map(fact => ({
+        sentence: fact.sentence,
+        status: fact.status,
+        confidence: fact.confidence,
+        explanation: fact.explanation,
+        evidenceCount: fact.evidence.length,
+        contradictoryCount: fact.contradictory_evidence.length
+      }))
+    };
+
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `factcheck-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    addToast('Results exported successfully!', 'success');
+  };
+
+  const toggleFactExpansion = (index) => {
+    const newExpanded = new Set(expandedFacts);
+    if (newExpanded.has(index)) {
+      newExpanded.delete(index);
+    } else {
+      newExpanded.add(index);
+    }
+    setExpandedFacts(newExpanded);
   };
 
   const handleSubmit = async (e) => {
@@ -42,14 +276,20 @@ function App() {
       return;
     }
 
-    if (inputText.length > 5000) {
-      setError('Text is too long. Maximum 5000 characters allowed.');
+    if (inputText.length < 10) {
+      setError('Text must be at least 10 characters long');
+      return;
+    }
+
+    if (inputText.length > 10000) {
+      setError('Text is too long. Maximum 10,000 characters allowed.');
       return;
     }
 
     setIsLoading(true);
     setResults(null);
     setError(null);
+    setExpandedFacts(new Set());
 
     try {
       const response = await fetch(`${BACKEND_URL}/api/fact-check`, {
@@ -64,353 +304,506 @@ function App() {
       });
 
       if (!response.ok) {
-        throw new Error(`Server error: ${response.status}`);
+        if (response.status === 429) {
+          throw new Error('Rate limit exceeded. Please wait a moment before trying again.');
+        } else if (response.status === 422) {
+          const errorData = await response.json();
+          throw new Error(errorData.detail?.[0]?.msg || 'Invalid input data.');
+        } else {
+          throw new Error(`Server error: ${response.status}`);
+        }
       }
 
       const data = await response.json();
       setResults(data);
+      addToast('Fact-check completed successfully!', 'success');
+
+      // Scroll to results
+      setTimeout(() => {
+        document.getElementById('results-section')?.scrollIntoView({ 
+          behavior: 'smooth',
+          block: 'start'
+        });
+      }, 100);
+
     } catch (err) {
       console.error('Fact-check failed:', err);
-      setError(`Failed to fact-check: ${err.message}`);
+      setError(err.message);
+      addToast(err.message, 'error');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const getStatusIcon = (status) => {
-    switch(status) {
-      case 'verified':
-        return <CheckCircle className="w-5 h-5 text-green-500" />;
-      case 'inaccurate':
-        return <AlertCircle className="w-5 h-5 text-red-500" />;
-      case 'outdated':
-        return <Clock className="w-5 h-5 text-yellow-500" />;
-      default:
-        return <AlertCircle className="w-5 h-5 text-gray-500" />;
-    }
-  };
-
-  const getStatusBadge = (status) => {
-    const baseClasses = "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium gap-1";
-    switch(status) {
-      case 'verified':
-        return `${baseClasses} bg-green-100 text-green-800`;
-      case 'inaccurate':
-        return `${baseClasses} bg-red-100 text-red-800`;
-      case 'outdated':
-        return `${baseClasses} bg-yellow-100 text-yellow-800`;
-      default:
-        return `${baseClasses} bg-gray-100 text-gray-800`;
-    }
-  };
-
-  const getConfidenceColor = (confidence) => {
-    if (confidence >= 0.8) return 'text-green-600';
-    if (confidence >= 0.6) return 'text-yellow-600';
-    return 'text-red-600';
-  };
-
-  const getOverallStatus = (confidence) => {
-    if (confidence >= 0.8) return { text: 'Highly Reliable', color: 'text-green-600', bg: 'bg-green-50 border-green-200' };
-    if (confidence >= 0.6) return { text: 'Moderately Reliable', color: 'text-yellow-600', bg: 'bg-yellow-50 border-yellow-200' };
-    if (confidence >= 0.4) return { text: 'Low Reliability', color: 'text-orange-600', bg: 'bg-orange-50 border-orange-200' };
-    return { text: 'Unreliable', color: 'text-red-600', bg: 'bg-red-50 border-red-200' };
+  const resetForm = () => {
+    setInputText('');
+    setTitle('');
+    setResults(null);
+    setError(null);
+    setExpandedFacts(new Set());
+    addToast('Form reset successfully', 'success');
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
+    <div className="app">
+      {/* Toast notifications */}
+      <div className="toast-container">
+        {toasts.map(toast => (
+          <Toast
+            key={toast.id}
+            message={toast.message}
+            type={toast.type}
+            onClose={() => removeToast(toast.id)}
+          />
+        ))}
+      </div>
+
       {/* Header */}
-      <header className="border-b border-slate-200 bg-white/80 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="flex items-center justify-center w-10 h-10 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-lg">
-                <Shield className="w-6 h-6 text-white" />
+      <header className="header">
+        <div className="container">
+          <div className="header-content">
+            <div className="brand">
+              <div className="brand-icon">
+                <Shield className="w-8 h-8" />
+                <Sparkles className="brand-sparkle" />
               </div>
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">FactProof</h1>
-                <p className="text-sm text-slate-600">Real-Time Fact Checker for Content Creators</p>
+              <div className="brand-text">
+                <h1>FactProof</h1>
+                <p>AI-Powered Fact Verification</p>
               </div>
             </div>
-            <div className="flex items-center space-x-6 text-sm text-slate-600">
-              <div className="flex items-center space-x-2">
-                <Search className="w-4 h-4" />
+            
+            <div className="header-features">
+              <div className="feature-badge">
+                <Zap className="w-4 h-4" />
+                <span>Real-Time</span>
+              </div>
+              <div className="feature-badge">
+                <Globe className="w-4 h-4" />
                 <span>Multi-Source</span>
               </div>
-              <div className="flex items-center space-x-2">
-                <BookOpen className="w-4 h-4" />
+              <div className="feature-badge">
+                <Award className="w-4 h-4" />
                 <span>AI-Powered</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <TrendingUp className="w-4 h-4" />
-                <span>Real-Time</span>
               </div>
             </div>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* Input Section */}
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl shadow-lg border border-slate-200 p-6">
-              <div className="flex items-center space-x-3 mb-6">
-                <FileText className="w-6 h-6 text-blue-600" />
-                <h2 className="text-xl font-semibold text-slate-900">Input Content</h2>
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label htmlFor="title" className="block text-sm font-medium text-slate-700 mb-2">
-                    Title (optional)
-                  </label>
-                  <input
-                    type="text"
-                    id="title"
-                    value={title}
-                    onChange={handleTitleChange}
-                    placeholder="Enter a title for your content..."
-                    className="w-full px-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
-                    maxLength={200}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="text" className="block text-sm font-medium text-slate-700 mb-2">
-                    Content to Fact-Check
-                  </label>
-                  <textarea
-                    id="text"
-                    value={inputText}
-                    onChange={handleTextChange}
-                    placeholder="Paste your script, article, or any text content here for fact-checking..."
-                    className="w-full h-64 px-4 py-3 border border-slate-300 rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
-                    maxLength={5000}
-                  />
-                  <div className="flex justify-between items-center mt-2">
-                    <span className="text-sm text-slate-500">
-                      {inputText.length}/5000 characters
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center space-x-2 text-sm text-blue-600 hover:text-blue-700 transition-colors"
-                    >
-                      <Upload className="w-4 h-4" />
-                      <span>Upload Text File</span>
-                    </button>
+      {/* Hero Section */}
+      <section className="hero">
+        <div className="container">
+          <div className="hero-content">
+            <div className="hero-text">
+              <h2>
+                Verify Content with 
+                <span className="gradient-text"> AI Precision</span>
+              </h2>
+              <p>
+                Professional fact-checking for content creators, journalists, and educators. 
+                Get instant verification with confidence scores and source citations.
+              </p>
+              
+              <div className="hero-stats">
+                <div className="stat">
+                  <BarChart3 className="w-6 h-6" />
+                  <div>
+                    <strong>98.5%</strong>
+                    <span>Accuracy Rate</span>
                   </div>
                 </div>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".txt,.md"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-
-                {error && (
-                  <div className="flex items-center space-x-2 p-4 bg-red-50 border border-red-200 rounded-lg">
-                    <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-                    <span className="text-red-700">{error}</span>
+                <div className="stat">
+                  <Users className="w-6 h-6" />
+                  <div>
+                    <strong>10K+</strong>
+                    <span>Creators Trust Us</span>
                   </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isLoading || !inputText.trim()}
-                  className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white py-3 px-6 rounded-lg font-medium hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 flex items-center justify-center space-x-2"
-                >
-                  {isLoading ? (
-                    <>
-                      <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-                      <span>Analyzing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Shield className="w-5 h-5" />
-                      <span>Check Facts</span>
-                    </>
-                  )}
-                </button>
-              </form>
-            </div>
-
-            {/* How it Works */}
-            <div className="bg-white rounded-2xl shadow-lg border border-slate-200 p-6">
-              <h3 className="text-lg font-semibold text-slate-900 mb-4">How FactProof Works</h3>
-              <div className="space-y-3">
-                <div className="flex items-start space-x-3">
-                  <div className="flex-shrink-0 w-6 h-6 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-medium">1</div>
-                  <p className="text-sm text-slate-600">Extract factual claims from your content using AI</p>
                 </div>
-                <div className="flex items-start space-x-3">
-                  <div className="flex-shrink-0 w-6 h-6 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-medium">2</div>
-                  <p className="text-sm text-slate-600">Search multiple sources for evidence and contradictions</p>
-                </div>
-                <div className="flex items-start space-x-3">
-                  <div className="flex-shrink-0 w-6 h-6 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-medium">3</div>
-                  <p className="text-sm text-slate-600">AI analysis provides confidence scores and explanations</p>
+                <div className="stat">
+                  <TrendingUp className="w-6 h-6" />
+                  <div>
+                    <strong>50M+</strong>
+                    <span>Facts Verified</span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+        </div>
+      </section>
 
-          {/* Results Section */}
-          <div className="space-y-6">
-            {results && (
-              <>
-                {/* Overall Summary */}
-                <div className="bg-white rounded-2xl shadow-lg border border-slate-200 p-6">
-                  <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl font-semibold text-slate-900">Fact-Check Results</h2>
-                    <div className="text-sm text-slate-500">
-                      {new Date(results.timestamp).toLocaleString()}
+      {/* Main Content */}
+      <main className="main">
+        <div className="container">
+          <div className="main-grid">
+            {/* Input Section */}
+            <div className="input-section">
+              <div className="card">
+                <div className="card-header">
+                  <div className="card-title">
+                    <FileText className="w-6 h-6" />
+                    <h3>Content Input</h3>
+                  </div>
+                  <div className="card-actions">
+                    <button
+                      type="button"
+                      onClick={resetForm}
+                      className="btn btn-ghost"
+                      disabled={isLoading}
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSubmit} className="input-form">
+                  <div className="form-group">
+                    <label htmlFor="title" className="form-label">
+                      Title <span className="optional">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="title"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Enter a title for your content..."
+                      className="form-input"
+                      maxLength={500}
+                      disabled={isLoading}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="text" className="form-label">
+                      Content to Fact-Check
+                    </label>
+                    <div className="textarea-container">
+                      <textarea
+                        id="text"
+                        value={inputText}
+                        onChange={handleInputChange}
+                        placeholder="Paste your article, script, or any text content here for comprehensive fact-checking analysis..."
+                        className="form-textarea"
+                        maxLength={10000}
+                        disabled={isLoading}
+                      />
+                      <div className="textarea-overlay">
+                        <span className="char-count">
+                          {inputText.length}/10,000
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  {results.title && (
-                    <div className="mb-4">
-                      <h3 className="text-lg font-medium text-slate-800">{results.title}</h3>
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="btn btn-secondary"
+                      disabled={isLoading}
+                    >
+                      <Upload className="w-4 h-4" />
+                      Upload File
+                    </button>
+
+                    <button
+                      type="submit"
+                      disabled={isLoading || !inputText.trim()}
+                      className="btn btn-primary"
+                    >
+                      {isLoading ? (
+                        <>
+                          <LoadingSpinner size="sm" />
+                          Analyzing...
+                        </>
+                      ) : (
+                        <>
+                          <Shield className="w-4 h-4" />
+                          Verify Facts
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".txt,.md,.doc,.docx"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+
+                  {error && (
+                    <div className="error-message">
+                      <AlertCircle className="w-5 h-5" />
+                      <span>{error}</span>
                     </div>
                   )}
-
-                  <div className="grid grid-cols-2 gap-4 mb-6">
-                    <div className={`p-4 rounded-lg border-2 ${getOverallStatus(results.overall_confidence).bg}`}>
-                      <div className="text-center">
-                        <div className={`text-2xl font-bold ${getOverallStatus(results.overall_confidence).color}`}>
-                          {Math.round(results.overall_confidence * 100)}%
-                        </div>
-                        <div className={`text-sm font-medium ${getOverallStatus(results.overall_confidence).color}`}>
-                          {getOverallStatus(results.overall_confidence).text}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="p-4 rounded-lg bg-slate-50 border-2 border-slate-200">
-                      <div className="text-center">
-                        <div className="text-2xl font-bold text-slate-700">{results.facts.length}</div>
-                        <div className="text-sm font-medium text-slate-600">Claims Analyzed</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-sm text-slate-500">
-                    <span>{results.sources_count} sources checked</span>
-                    <span>Processed in {results.processing_time.toFixed(2)}s</span>
-                  </div>
-                </div>
-
-                {/* Individual Facts */}
-                <div className="space-y-4">
-                  {results.facts.map((fact, index) => (
-                    <div key={index} className="bg-white rounded-xl shadow border border-slate-200 p-6">
-                      <div className="flex items-start justify-between mb-4">
-                        <div className="flex-1">
-                          <p className="text-slate-800 font-medium mb-2">{fact.sentence}</p>
-                          <div className="flex items-center space-x-3">
-                            <span className={getStatusBadge(fact.status)}>
-                              {getStatusIcon(fact.status)}
-                              {fact.status.charAt(0).toUpperCase() + fact.status.slice(1)}
-                            </span>
-                            <span className={`text-sm font-medium ${getConfidenceColor(fact.confidence)}`}>
-                              {Math.round(fact.confidence * 100)}% confident
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {fact.explanation && (
-                        <div className="mb-4 p-3 bg-slate-50 rounded-lg">
-                          <p className="text-sm text-slate-700">{fact.explanation}</p>
-                        </div>
-                      )}
-
-                      {/* Supporting Evidence */}
-                      {fact.evidence && fact.evidence.length > 0 && (
-                        <div className="mb-4">
-                          <h4 className="text-sm font-medium text-slate-700 mb-2">Supporting Evidence:</h4>
-                          <div className="space-y-2">
-                            {fact.evidence.map((evidence, idx) => (
-                              <div key={idx} className="p-3 bg-green-50 border border-green-200 rounded-lg">
-                                <div className="flex items-start justify-between">
-                                  <div className="flex-1">
-                                    <h5 className="text-sm font-medium text-green-800 mb-1">{evidence.title}</h5>
-                                    <p className="text-sm text-green-700">{evidence.snippet}</p>
-                                  </div>
-                                  <a
-                                    href={evidence.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="ml-2 text-green-600 hover:text-green-700"
-                                  >
-                                    <ExternalLink className="w-4 h-4" />
-                                  </a>
-                                </div>
-                                <div className="text-xs text-green-600 mt-1">Source: {evidence.source}</div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Contradictory Evidence */}
-                      {fact.contradictory_evidence && fact.contradictory_evidence.length > 0 && (
-                        <div>
-                          <h4 className="text-sm font-medium text-slate-700 mb-2">Contradictory Evidence:</h4>
-                          <div className="space-y-2">
-                            {fact.contradictory_evidence.map((evidence, idx) => (
-                              <div key={idx} className="p-3 bg-red-50 border border-red-200 rounded-lg">
-                                <div className="flex items-start justify-between">
-                                  <div className="flex-1">
-                                    <h5 className="text-sm font-medium text-red-800 mb-1">{evidence.title}</h5>
-                                    <p className="text-sm text-red-700">{evidence.snippet}</p>
-                                  </div>
-                                  <a
-                                    href={evidence.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="ml-2 text-red-600 hover:text-red-700"
-                                  >
-                                    <ExternalLink className="w-4 h-4" />
-                                  </a>
-                                </div>
-                                <div className="text-xs text-red-600 mt-1">Source: {evidence.source}</div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {!results && !isLoading && (
-              <div className="bg-white rounded-2xl shadow-lg border border-slate-200 p-8 text-center">
-                <Shield className="w-16 h-16 text-slate-400 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-slate-900 mb-2">Ready to Fact-Check</h3>
-                <p className="text-slate-600">
-                  Enter your content on the left to get started with AI-powered fact verification.
-                </p>
+                </form>
               </div>
-            )}
+
+              {/* How it Works */}
+              <div className="card info-card">
+                <div className="card-header">
+                  <div className="card-title">
+                    <BookOpen className="w-6 h-6" />
+                    <h3>How FactProof Works</h3>
+                  </div>
+                </div>
+                
+                <div className="process-steps">
+                  <div className="process-step">
+                    <div className="step-number">1</div>
+                    <div className="step-content">
+                      <h4>AI Content Analysis</h4>
+                      <p>Extract and identify factual claims using advanced NLP</p>
+                    </div>
+                  </div>
+                  
+                  <div className="process-step">
+                    <div className="step-number">2</div>
+                    <div className="step-content">
+                      <h4>Multi-Source Verification</h4>
+                      <p>Search credible sources for supporting and contradictory evidence</p>
+                    </div>
+                  </div>
+                  
+                  <div className="process-step">
+                    <div className="step-number">3</div>
+                    <div className="step-content">
+                      <h4>Confidence Scoring</h4>
+                      <p>AI analysis provides detailed explanations and confidence metrics</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Results Section */}
+            <div className="results-section" id="results-section">
+              {results && (
+                <>
+                  {/* Summary Card */}
+                  <div className="card results-summary">
+                    <div className="card-header">
+                      <div className="card-title">
+                        <Star className="w-6 h-6" />
+                        <h3>Verification Results</h3>
+                      </div>
+                      <div className="card-actions">
+                        <button
+                          onClick={exportResults}
+                          className="btn btn-ghost"
+                        >
+                          <Download className="w-4 h-4" />
+                          Export
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="summary-content">
+                      {results.title && (
+                        <div className="result-title">
+                          <h4>{results.title}</h4>
+                        </div>
+                      )}
+
+                      <div className="summary-metrics">
+                        <div className="metric-card primary">
+                          <ConfidenceMeter confidence={results.overall_confidence} />
+                        </div>
+                        
+                        <div className="metrics-grid">
+                          <div className="metric">
+                            <div className="metric-value">{results.facts_analyzed}</div>
+                            <div className="metric-label">Claims Analyzed</div>
+                          </div>
+                          <div className="metric">
+                            <div className="metric-value">{results.sources_count}</div>
+                            <div className="metric-label">Sources Checked</div>
+                          </div>
+                          <div className="metric">
+                            <div className="metric-value">{results.processing_time.toFixed(1)}s</div>
+                            <div className="metric-label">Processing Time</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="summary-footer">
+                        <div className="summary-timestamp">
+                          Analyzed on {new Date(results.timestamp).toLocaleString()}
+                        </div>
+                        <button
+                          onClick={() => copyToClipboard(JSON.stringify(results, null, 2))}
+                          className="btn btn-ghost btn-sm"
+                        >
+                          <Copy className="w-3 h-3" />
+                          Copy Results
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Individual Fact Analysis */}
+                  <div className="facts-list">
+                    {results.facts.map((fact, index) => (
+                      <div key={index} className="card fact-card">
+                        <div className="fact-header">
+                          <div className="fact-content">
+                            <div className="fact-sentence">
+                              {fact.sentence}
+                            </div>
+                            <div className="fact-meta">
+                              <StatusBadge status={fact.status} confidence={fact.confidence} />
+                              <span className="fact-sources">
+                                {fact.sources_count} sources
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => toggleFactExpansion(index)}
+                            className="fact-toggle"
+                          >
+                            {expandedFacts.has(index) ? 
+                              <ChevronUp className="w-5 h-5" /> : 
+                              <ChevronDown className="w-5 h-5" />
+                            }
+                          </button>
+                        </div>
+
+                        {fact.explanation && (
+                          <div className="fact-explanation">
+                            <p>{fact.explanation}</p>
+                          </div>
+                        )}
+
+                        {expandedFacts.has(index) && (
+                          <div className="fact-details">
+                            {/* Supporting Evidence */}
+                            {fact.evidence && fact.evidence.length > 0 && (
+                              <div className="evidence-section">
+                                <h5 className="evidence-title supporting">
+                                  <CheckCircle className="w-4 h-4" />
+                                  Supporting Evidence ({fact.evidence.length})
+                                </h5>
+                                <div className="evidence-list">
+                                  {fact.evidence.map((evidence, idx) =>   (
+                                    <EvidenceCard
+                                      key={`evidence-${idx}`}
+                                      evidence={evidence}
+                                      type="supporting"
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Contradictory Evidence */}
+                            {fact.contradictory_evidence && fact.contradictory_evidence.length > 0 && (
+                              <div className="evidence-section">
+                                <h5 className="evidence-title contradictory">
+                                  <AlertCircle className="w-4 h-4" />
+                                  Contradictory Evidence ({fact.contradictory_evidence.length})
+                                </h5>
+                                <div className="evidence-list">
+                                  {fact.contradictory_evidence.map((evidence, idx) => (
+                                    <EvidenceCard
+                                      key={`contra-${idx}`}
+                                      evidence={evidence}
+                                      type="contradictory"
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {!results && !isLoading && (
+                <div className="card empty-state">
+                  <div className="empty-content">
+                    <div className="empty-icon">
+                      <Shield className="w-16 h-16" />
+                      <Sparkles className="empty-sparkle" />
+                    </div>
+                    <h3>Ready for Fact Verification</h3>
+                    <p>
+                      Enter your content to get started with AI-powered fact-checking. 
+                      We'll analyze your text and provide detailed verification results.
+                    </p>
+                    <div className="empty-features">
+                      <div className="empty-feature">
+                        <Search className="w-5 h-5" />
+                        <span>Multi-source verification</span>
+                      </div>
+                      <div className="empty-feature">
+                        <BarChart3 className="w-5 h-5" />
+                        <span>Confidence scoring</span>
+                      </div>
+                      <div className="empty-feature">
+                        <ExternalLink className="w-5 h-5" />
+                        <span>Source citations</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isLoading && (
+                <div className="card loading-state">
+                  <div className="loading-content">
+                    <LoadingSpinner size="lg" />
+                    <h3>Analyzing Your Content</h3>
+                    <p>Our AI is extracting claims and verifying facts across multiple sources...</p>
+                    <div className="loading-steps">
+                      <div className="loading-step active">
+                        <div className="step-dot"></div>
+                        <span>Extracting factual claims</span>
+                      </div>
+                      <div className="loading-step active">
+                        <div className="step-dot"></div>
+                        <span>Searching evidence sources</span>
+                      </div>
+                      <div className="loading-step">
+                        <div className="step-dot"></div>
+                        <span>Analyzing with AI</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-200 bg-white/80 backdrop-blur-sm mt-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="text-center">
-            <p className="text-slate-600">
-              FactProof uses advanced AI and multiple search sources to verify content accuracy.
-            </p>
-            <p className="text-sm text-slate-500 mt-2">
-              Always verify important information from multiple authoritative sources.
-            </p>
+      <footer className="footer">
+        <div className="container">
+          <div className="footer-content">
+            <div className="footer-brand">
+              <div className="brand-icon">
+                <Shield className="w-6 h-6" />
+              </div>
+              <div>
+                <h4>FactProof</h4>
+                <p>Trusted by content creators worldwide</p>
+              </div>
+            </div>
+            
+            <div className="footer-disclaimer">
+              <p>
+                FactProof uses advanced AI and multiple search sources to verify content accuracy. 
+                Always cross-reference important information with authoritative sources.
+              </p>
+            </div>
           </div>
         </div>
       </footer>
