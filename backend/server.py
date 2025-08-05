@@ -22,8 +22,12 @@ from slowapi.errors import RateLimitExceeded
 import httpx
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 from langchain.text_splitter import RecursiveCharacterTextSplitter
+from dotenv import load_dotenv
 
 from database import get_db, init_db, FactCheck, FactAnalysis, APIUsage
+
+# Load environment variables
+load_dotenv()
 
 # Configure structured logging
 structlog.configure(
