@@ -34,7 +34,7 @@ BRAVE_API_KEY = os.getenv("BRAVE_API_KEY")
 
 # Pydantic Models
 class TextInput(BaseModel):
-    text: str = Field(..., max_length=5000, description="Text content to fact-check")
+    text: str = Field(..., min_length=1, max_length=5000, description="Text content to fact-check")
     title: str = Field(default="", max_length=200, description="Optional title for the content")
 
 class FactCheckResult(BaseModel):
