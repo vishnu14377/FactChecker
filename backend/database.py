@@ -1,10 +1,12 @@
-from sqlalchemy import create_engine, Column, Integer, String, Text, Float, DateTime, Boolean, JSON
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy import create_engine, Column, Integer, String, Text, Float, DateTime, JSON
+from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.sql import func
 import os
-from datetime import datetime
 import uuid
+
+import structlog
+
+logger = structlog.get_logger()
 
 # Database configuration
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./factproof.db")
@@ -33,25 +35,9 @@ class FactCheck(Base):
     status = Column(String(50), default="completed")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
-    user_ip = Column(String(50), nullable=True)
-    user_agent = Column(String(500), nullable=True)
-
-class FactAnalysis(Base):
-    __tablename__ = "fact_analyses"
-    
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    fact_check_id = Column(String, nullable=False)
-    sentence = Column(Text, nullable=False)
-    status = Column(String(50), nullable=False)  # verified, inaccurate, outdated, unverifiable
-    confidence = Column(Float, default=0.0)
-    explanation = Column(Text, nullable=True)
-    evidence_data = Column(JSON, nullable=True)  # Store evidence as JSON
-    contradictory_data = Column(JSON, nullable=True)  # Store contradictory evidence as JSON
-    sources_count = Column(Integer, default=0)
-    processing_time = Column(Float, default=0.0)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 class APIUsage(Base):
+    """Anonymous per-request usage counts. No client IP or user agent is stored."""
     __tablename__ = "api_usage"
     
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -59,8 +45,6 @@ class APIUsage(Base):
     method = Column(String(10), nullable=False)
     status_code = Column(Integer, nullable=False)
     response_time = Column(Float, default=0.0)
-    user_ip = Column(String(50), nullable=True)
-    user_agent = Column(String(500), nullable=True)
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -79,7 +63,7 @@ def create_tables():
 # Initialize database
 def init_db():
     create_tables()
-    print("Database initialized successfully!")
+    logger.info("Database initialized")
 
 if __name__ == "__main__":
     init_db()

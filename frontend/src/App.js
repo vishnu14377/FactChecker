@@ -1,11 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { 
-  Upload, FileText, CheckCircle, AlertCircle, Clock, ExternalLink, 
-  Search, BookOpen, TrendingUp, Shield, Zap, Star, Award,
-  Sparkles, BarChart3, Users, Globe, ArrowRight, Copy, Download,
-  RefreshCw, X, ChevronDown, ChevronUp, Eye, EyeOff
+  Upload, FileText, CheckCircle, AlertCircle, ExternalLink, 
+  Search, BookOpen, Shield, Zap, Star, Award,
+  Sparkles, BarChart3, Globe, Copy, Download,
+  RefreshCw, X, ChevronDown, ChevronUp
 } from 'lucide-react';
 import './App.css';
+
+// Uploaded files are read as plain text, so only plain-text formats are accepted.
+const SUPPORTED_UPLOAD_EXTENSIONS = /\.(txt|md)$/i;
 
 // Toast notification component
 const Toast = ({ message, type, onClose }) => {
@@ -188,7 +191,14 @@ function App() {
 
   const handleFileUpload = (e) => {
     const file = e.target.files[0];
+    // Clear the picker so choosing the same file again (e.g. after a rejection) fires onChange.
+    e.target.value = '';
     if (file) {
+      if (!SUPPORTED_UPLOAD_EXTENSIONS.test(file.name)) {
+        addToast('Only .txt and .md files are supported.', 'error');
+        return;
+      }
+
       if (file.size > 1024 * 1024) { // 1MB limit
         addToast('File size too large. Maximum 1MB allowed.', 'error');
         return;
@@ -376,7 +386,7 @@ function App() {
             <div className="header-features">
               <div className="feature-badge">
                 <Zap className="w-4 h-4" />
-                <span>Real-Time</span>
+                <span>Per-Claim</span>
               </div>
               <div className="feature-badge">
                 <Globe className="w-4 h-4" />
@@ -397,34 +407,34 @@ function App() {
           <div className="hero-content">
             <div className="hero-text">
               <h2>
-                Verify Content with 
-                <span className="gradient-text"> AI Precision</span>
+                Fact-Check Your Content
+                <span className="gradient-text"> Claim by Claim</span>
               </h2>
               <p>
-                Professional fact-checking for content creators, journalists, and educators. 
-                Get instant verification with confidence scores and source citations.
+                Paste an article or script to get each factual claim back with a verdict,
+                a confidence score, and links to the sources that were checked.
               </p>
               
               <div className="hero-stats">
                 <div className="stat">
+                  <Search className="w-6 h-6" />
+                  <div>
+                    <strong>Claims</strong>
+                    <span>Checkable statements pulled from your text</span>
+                  </div>
+                </div>
+                <div className="stat">
+                  <Globe className="w-6 h-6" />
+                  <div>
+                    <strong>Evidence</strong>
+                    <span>Supporting and contradicting web sources</span>
+                  </div>
+                </div>
+                <div className="stat">
                   <BarChart3 className="w-6 h-6" />
                   <div>
-                    <strong>98.5%</strong>
-                    <span>Accuracy Rate</span>
-                  </div>
-                </div>
-                <div className="stat">
-                  <Users className="w-6 h-6" />
-                  <div>
-                    <strong>10K+</strong>
-                    <span>Creators Trust Us</span>
-                  </div>
-                </div>
-                <div className="stat">
-                  <TrendingUp className="w-6 h-6" />
-                  <div>
-                    <strong>50M+</strong>
-                    <span>Facts Verified</span>
+                    <strong>Verdicts</strong>
+                    <span>Status, confidence and explanation per claim</span>
                   </div>
                 </div>
               </div>
@@ -484,7 +494,7 @@ function App() {
                         id="text"
                         value={inputText}
                         onChange={handleInputChange}
-                        placeholder="Paste your article, script, or any text content here for comprehensive fact-checking analysis..."
+                        placeholder="Paste your article, script, or any text content here to fact-check it..."
                         className="form-textarea"
                         maxLength={10000}
                         disabled={isLoading}
@@ -530,7 +540,7 @@ function App() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".txt,.md,.doc,.docx"
+                    accept=".txt,.md,text/plain,text/markdown"
                     onChange={handleFileUpload}
                     className="hidden"
                   />
@@ -557,16 +567,16 @@ function App() {
                   <div className="process-step">
                     <div className="step-number">1</div>
                     <div className="step-content">
-                      <h4>AI Content Analysis</h4>
-                      <p>Extract and identify factual claims using advanced NLP</p>
+                      <h4>Claim Extraction</h4>
+                      <p>Pick out sentences with dates, figures, attributions and other checkable details</p>
                     </div>
                   </div>
                   
                   <div className="process-step">
                     <div className="step-number">2</div>
                     <div className="step-content">
-                      <h4>Multi-Source Verification</h4>
-                      <p>Search credible sources for supporting and contradictory evidence</p>
+                      <h4>Evidence Search</h4>
+                      <p>Search SerpAPI and Brave for supporting and contradicting results</p>
                     </div>
                   </div>
                   
@@ -574,7 +584,7 @@ function App() {
                     <div className="step-number">3</div>
                     <div className="step-content">
                       <h4>Confidence Scoring</h4>
-                      <p>AI analysis provides detailed explanations and confidence metrics</p>
+                      <p>Gemini, or a rule-based fallback, gives a verdict, a confidence value and a short explanation</p>
                     </div>
                   </div>
                 </div>
@@ -794,13 +804,13 @@ function App() {
               </div>
               <div>
                 <h4>FactProof</h4>
-                <p>Trusted by content creators worldwide</p>
+                <p>Claim-by-claim fact checking with linked sources</p>
               </div>
             </div>
             
             <div className="footer-disclaimer">
               <p>
-                FactProof uses advanced AI and multiple search sources to verify content accuracy. 
+                FactProof combines web search results with an AI model to suggest verdicts.
                 Always cross-reference important information with authoritative sources.
               </p>
             </div>

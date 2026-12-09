@@ -6,6 +6,7 @@ React single-page UI for FactProof. It is built with Create React App through CR
 cp .env.example .env            # REACT_APP_BACKEND_URL defaults to http://localhost:8001
 yarn install --frozen-lockfile
 yarn start                      # development server
+yarn test --watchAll=false      # Jest tests
 yarn build                      # production bundle in build/
 ```
 

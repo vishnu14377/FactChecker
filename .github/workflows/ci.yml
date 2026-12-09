@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend (compile + schema smoke test)
+    name: Backend (pytest)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -27,34 +27,19 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
 
-      # The full requirements.txt is not installed here: it lists `sqlite3`
-      # (part of the standard library, not a PyPI package) and
-      # `emergentintegrations` (not published on PyPI). See README, "Known limitations".
-      - name: Byte-compile Python sources
-        run: python -m compileall -q . ../backend_test.py ../tests
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
 
-      - name: Install ORM dependency
-        run: pip install "sqlalchemy>=2.0.0"
-
-      - name: Create database schema on in-memory SQLite
-        env:
-          DATABASE_URL: "sqlite://"
-        run: |
-          python - <<'EOF'
-          import database
-          from sqlalchemy import inspect
-
-          database.init_db()
-          tables = set(inspect(database.engine).get_table_names())
-          expected = {"fact_checks", "fact_analyses", "api_usage"}
-          assert expected <= tables, f"missing tables: {expected - tables}"
-          print("tables:", sorted(tables))
-          EOF
+      # Search providers and Gemini are replaced with fakes in the tests; no API keys are used.
+      - name: Run tests
+        run: python -m pytest -q
 
   frontend:
-    name: Frontend (production build)
+    name: Frontend (tests + production build)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -71,6 +56,9 @@ jobs:
 
       - name: Install dependencies from lockfile
         run: yarn install --frozen-lockfile --non-interactive
+
+      - name: Test
+        run: yarn test --watchAll=false
 
       - name: Build
         run: yarn build

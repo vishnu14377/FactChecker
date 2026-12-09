@@ -1,33 +1,34 @@
 import os
+import re
 import time
 import asyncio
-import logging
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, List, Optional, Any
 from contextlib import asynccontextmanager
 
-import structlog
-from fastapi import FastAPI, HTTPException, Depends, Request, BackgroundTasks
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, validator
-from sqlalchemy.orm import Session
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-import httpx
-from emergentintegrations.llm.chat import LlmChat, UserMessage
-from langchain.text_splitter import RecursiveCharacterTextSplitter
 from dotenv import load_dotenv
 
-from database import get_db, init_db, FactCheck, FactAnalysis, APIUsage
-
-# Load environment variables
+# Load backend/.env before importing database.py, which reads DATABASE_URL at import time.
 load_dotenv()
+
+import structlog  # noqa: E402
+from fastapi import FastAPI, HTTPException, Depends, Request  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from pydantic import BaseModel, Field, validator  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+from slowapi import Limiter  # noqa: E402
+from slowapi.util import get_remote_address  # noqa: E402
+from slowapi.errors import RateLimitExceeded  # noqa: E402
+import httpx  # noqa: E402
+from google import genai  # noqa: E402
+from google.genai import types as genai_types  # noqa: E402
+from langchain_text_splitters import RecursiveCharacterTextSplitter  # noqa: E402
+
+from database import SessionLocal, get_db, init_db, FactCheck, APIUsage  # noqa: E402
 
 # Configure structured logging
 structlog.configure(
@@ -49,14 +50,41 @@ structlog.configure(
 
 logger = structlog.get_logger()
 
-# Configuration
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")
-BRAVE_API_KEY = os.getenv("BRAVE_API_KEY")
-SECRET_KEY = os.getenv("SECRET_KEY")
+# Configuration (empty values are treated as unset)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or None
+GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-2.0-flash"
+SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY") or None
+BRAVE_API_KEY = os.getenv("BRAVE_API_KEY") or None
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 MAX_TEXT_LENGTH = int(os.getenv("MAX_TEXT_LENGTH", "10000"))
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
+DEFAULT_CORS_ORIGINS = "http://localhost:3000"
+
+
+def parse_cors_origins(value: Optional[str]) -> List[str]:
+    """Split a comma-separated CORS_ORIGINS value into a list of origins.
+
+    A JSON list (the format earlier versions of .env.example used) is also accepted.
+    """
+    raw = (value or "").strip()
+    if raw.startswith("["):
+        try:
+            items = json.loads(raw)
+        except json.JSONDecodeError:
+            items = []
+        candidates = [str(item) for item in items] if isinstance(items, list) else []
+    else:
+        candidates = raw.split(",")
+    origins = [origin.strip() for origin in candidates if origin.strip()]
+    return origins or [DEFAULT_CORS_ORIGINS]
+
+
+CORS_ORIGINS = parse_cors_origins(os.getenv("CORS_ORIGINS"))
+
+GEMINI_SYSTEM_INSTRUCTION = """You are FactProof AI, a precise fact-checking assistant.
+Analyze claims and determine accuracy based on evidence.
+Respond only in JSON format with: {"status": "verified|inaccurate|outdated|unverifiable", "confidence": 0.0-1.0, "explanation": "brief reason"}
+Be objective, concise, and evidence-based."""
 
 # Rate limiter
 limiter = Limiter(key_func=get_remote_address)
@@ -205,23 +233,14 @@ class FactCheckingService:
             separators=[". ", "! ", "? ", "\n\n", "\n", ". "]
         )
         
-        # Initialize Gemini
+        # Initialize the Google Gen AI SDK client (Gemini Developer API)
+        self.gemini_client = None
         if GEMINI_API_KEY:
             try:
-                self.gemini_chat = LlmChat(
-                    api_key=GEMINI_API_KEY,
-                    session_id=f"factproof-{uuid.uuid4()}",
-                    system_message="""You are FactProof AI, a precise fact-checking assistant. 
-                    Analyze claims and determine accuracy based on evidence. 
-                    Respond only in JSON format with: {"status": "verified|inaccurate|outdated|unverifiable", "confidence": 0.0-1.0, "explanation": "brief reason"}
-                    Be objective, concise, and evidence-based."""
-                ).with_model("gemini", "gemini-2.0-flash")
-                logger.info("Gemini AI initialized successfully")
+                self.gemini_client = genai.Client(api_key=GEMINI_API_KEY)
+                logger.info("Gemini client initialized", model=GEMINI_MODEL)
             except Exception as e:
                 logger.error("Failed to initialize Gemini", error=str(e))
-                self.gemini_chat = None
-        else:
-            self.gemini_chat = None
     
     def extract_factual_claims(self, text: str) -> List[str]:
         """Extract sentences that contain verifiable factual claims."""
@@ -229,7 +248,6 @@ class FactCheckingService:
         factual_claims = []
         
         # Enhanced patterns for factual content
-        import re
         factual_patterns = [
             r'\b(19|20)\d{2}\b',  # Years
             r'\b\d+(\.\d+)?%\b',  # Percentages
@@ -313,7 +331,7 @@ class FactCheckingService:
     
     async def analyze_with_ai(self, claim: str, evidence: List[SearchResult], contradictory: List[SearchResult]) -> tuple[str, float, str]:
         """Use Gemini AI to analyze claim with evidence."""
-        if not self.gemini_chat:
+        if not self.gemini_client:
             return self._fallback_analysis(claim, evidence, contradictory)
         
         try:
@@ -332,12 +350,16 @@ Contradictory Evidence:
 Respond ONLY with valid JSON:
 {{"status": "verified|inaccurate|outdated|unverifiable", "confidence": 0.8, "explanation": "brief reason"}}"""
             
-            message = UserMessage(text=prompt)
-            response = await self.gemini_chat.send_message(message)
-            response_text = str(response).strip()
+            response = await self.gemini_client.aio.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(
+                    system_instruction=GEMINI_SYSTEM_INSTRUCTION,
+                ),
+            )
+            response_text = (response.text or "").strip()
             
             # Parse JSON response
-            import re
             json_match = re.search(r'\{.*?\}', response_text, re.DOTALL)
             if json_match:
                 try:
@@ -430,8 +452,6 @@ Respond ONLY with valid JSON:
             total_sources = 0
             
             for claim in factual_claims:
-                claim_start = time.time()
-                
                 # Search for evidence
                 evidence, contradictory = await self.search_evidence(claim)
                 sources_count = len(evidence) + len(contradictory)
@@ -451,21 +471,6 @@ Respond ONLY with valid JSON:
                 )
                 
                 fact_analyses.append(fact_analysis)
-                
-                # Store individual analysis in database
-                if db:
-                    analysis_record = FactAnalysis(
-                        fact_check_id="",  # Will be updated after fact_check is saved
-                        sentence=claim,
-                        status=status,
-                        confidence=confidence,
-                        explanation=explanation,
-                        evidence_data=[e.dict() for e in evidence],
-                        contradictory_data=[c.dict() for c in contradictory],
-                        sources_count=sources_count,
-                        processing_time=time.time() - claim_start
-                    )
-                    # Will save after main fact_check
             
             # Calculate overall confidence
             if fact_analyses:
@@ -483,7 +488,7 @@ Respond ONLY with valid JSON:
                 processing_time=processing_time,
                 sources_count=total_sources,
                 facts_analyzed=len(fact_analyses),
-                facts_data=[f.dict() for f in fact_analyses],
+                facts_data=[f.model_dump() for f in fact_analyses],
                 status="completed"
             )
             
@@ -531,22 +536,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="FactProof API",
-    description="Production-ready AI fact-checking service for content creators",
+    description="Fact-checking API: claim extraction, web search evidence and Gemini verdicts",
     version="2.0.0",
     lifespan=lifespan,
     docs_url="/api/docs" if ENVIRONMENT == "development" else None,
     redoc_url="/api/redoc" if ENVIRONMENT == "development" else None
 )
 
-# Add rate limiting
+# Add rate limiting (the 429 handler is registered further down)
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"] if ENVIRONMENT == "development" else json.loads(os.getenv("CORS_ORIGINS", '["https://*.emergentagent.com"]')),
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    # The API uses no cookies or auth headers, so credentialed cross-origin requests are not allowed.
+    allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -559,10 +564,9 @@ async def log_requests(request: Request, call_next):
     start_time = time.time()
     
     # Log request
-    logger.info("Request started", 
+    logger.info("Request started",
                method=request.method,
-               url=str(request.url),
-               client_ip=get_remote_address(request))
+               url=str(request.url))
     
     try:
         response = await call_next(request)
@@ -575,21 +579,21 @@ async def log_requests(request: Request, call_next):
                    status_code=response.status_code,
                    processing_time=processing_time)
         
-        # Store API usage (background task would be better)
+        # Store anonymous usage counts (no client IP or user agent is recorded)
+        db = SessionLocal()
         try:
-            db = next(get_db())
             usage = APIUsage(
                 endpoint=str(request.url.path),
                 method=request.method,
                 status_code=response.status_code,
                 response_time=processing_time,
-                user_ip=get_remote_address(request),
-                user_agent=request.headers.get("user-agent", "")
             )
             db.add(usage)
             db.commit()
         except Exception as e:
             logger.error("Failed to log API usage", error=str(e))
+        finally:
+            db.close()
         
         return response
         
@@ -645,7 +649,6 @@ async def health_check(request: Request, db: Session = Depends(get_db)):
 async def fact_check_endpoint(
     request: Request,
     input_data: TextInput,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """Main fact-checking endpoint with rate limiting and validation."""
